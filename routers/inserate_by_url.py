@@ -1,9 +1,10 @@
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from schemas import ErrorResponse, SearchResponse
+from utils.allowed_url import is_allowed_url
 
 router = APIRouter()
 
@@ -12,6 +13,13 @@ class InserateByUrlRequest(BaseModel):
     url: str
     max_pages: int = 1
     min_publish_date: datetime | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _only_kleinanzeigen(cls, url: str) -> str:
+        if not is_allowed_url(url):
+            raise ValueError("url must be an https://www.kleinanzeigen.de address")
+        return url
 
 
 @router.post(

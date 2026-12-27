@@ -9,7 +9,14 @@ Run with:
 
 import pytest
 
-from utils.browser import _block_heavy_resources, _new_context
+from utils.browser import (
+    _abort_foreign_request,
+    _block_heavy_resources,
+    _is_foreign_url,
+    _new_context,
+)
+
+_DOMAIN_LIMIT = (_is_foreign_url, _abort_foreign_request)
 
 
 class FakeRequest:
@@ -100,12 +107,13 @@ async def test_new_context_installs_blocking_route(monkeypatch):
     context = await _new_context(browser, "test-ua")
 
     assert browser.user_agents == ["test-ua"]
-    assert context.routes == [("**/*", _block_heavy_resources)]
+    # The domain limit comes last because Playwright runs the newest route first
+    assert context.routes == [("**/*", _block_heavy_resources), _DOMAIN_LIMIT]
 
 
-async def test_env_var_disables_blocking(monkeypatch):
+async def test_env_var_disables_blocking_but_not_the_domain_limit(monkeypatch):
     monkeypatch.setenv("BROWSER_DISABLE_RESOURCE_BLOCKING", "1")
 
     context = await _new_context(FakeBrowser(), "test-ua")
 
-    assert context.routes == []
+    assert context.routes == [_DOMAIN_LIMIT]

@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 from fastapi import HTTPException
 
+from utils.allowed_url import is_allowed_url
 from utils.asyncio_optimizations import (
     EventLoopOptimizer,
     HighPerformanceTaskManager,
@@ -480,6 +481,8 @@ class UltraOptimizedScraper:
 
                     # Optimized page loading with minimal wait
                     await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+                    if not is_allowed_url(page.url):
+                        raise ValueError("Redirected away from kleinanzeigen.de")
 
                     # Listings are server-rendered in the HTML, so they are
                     # already in the DOM at domcontentloaded; no extra wait.

@@ -3,12 +3,18 @@ import os
 
 from playwright.async_api import BrowserContext, Page, Route, async_playwright
 
+from utils.allowed_url import ALLOWED_DOMAIN, is_allowed_url
 from utils.user_agent import get_random_ua
 
 # External CDP endpoint (e.g. BrowserUse cloud session, browserless, plain
 # chromium --remote-debugging-port). When set, the app connects to that
 # browser instead of launching a local bundled Chromium.
 CDP_URL = os.environ.get("BROWSER_CDP_URL", "").strip() or None
+
+# Playwright routes only see the first URL of a redirect chain, so the domain
+# limit is also enforced in Chromium itself: no other host resolves.
+_HOST_RULES = f"MAP * ~NOTFOUND , EXCLUDE {ALLOWED_DOMAIN} , EXCLUDE *.{ALLOWED_DOMAIN}"
+_LAUNCH_ARGS = [f"--host-resolver-rules={_HOST_RULES}"]
 
 # Resource types that never affect extraction: the scraper reads the DOM via
 # query_selector/evaluate/inner_text only, so images, media and fonts can be
@@ -45,18 +51,29 @@ async def _block_heavy_resources(route: Route):
         await route.continue_()
 
 
-# Set BROWSER_DISABLE_RESOURCE_BLOCKING=1 to turn off request interception
-# entirely (useful for debugging extraction issues or A/B benchmarking).
+def _is_foreign_url(url: str) -> bool:
+    return not is_allowed_url(url)
+
+
+async def _abort_foreign_request(route: Route):
+    await route.abort()
+
+
+# Set BROWSER_DISABLE_RESOURCE_BLOCKING=1 to load images, fonts and ad-tech
+# scripts too (useful for debugging extraction issues or A/B benchmarking).
+# The kleinanzeigen.de limit stays on either way.
 # Read at context-creation time so tests and benchmarks can toggle per-run.
 def _resource_blocking_disabled() -> bool:
     return os.environ.get("BROWSER_DISABLE_RESOURCE_BLOCKING", "").strip() == "1"
 
 
 async def _new_context(browser, user_agent: str) -> BrowserContext:
-    """Create a context with heavy subresources blocked at the routing layer."""
+    """Create a context limited to kleinanzeigen.de, without heavy subresources."""
     context = await browser.new_context(user_agent=user_agent)
     if not _resource_blocking_disabled():
         await context.route("**/*", _block_heavy_resources)
+    # Playwright runs the most recently added route first, so this one wins.
+    await context.route(_is_foreign_url, _abort_foreign_request)
     return context
 
 
@@ -70,7 +87,9 @@ class PlaywrightManager:
         if CDP_URL:
             self._browser = await self._playwright.chromium.connect_over_cdp(CDP_URL)
         else:
-            self._browser = await self._playwright.chromium.launch(headless=True)
+            self._browser = await self._playwright.chromium.launch(
+                headless=True, args=_LAUNCH_ARGS
+            )
 
     async def new_context_page(self):
         context = await _new_context(self._browser, get_random_ua())
@@ -108,7 +127,9 @@ class OptimizedPlaywrightManager:
         if CDP_URL:
             self._browser = await self._playwright.chromium.connect_over_cdp(CDP_URL)
         else:
-            self._browser = await self._playwright.chromium.launch(headless=True)
+            self._browser = await self._playwright.chromium.launch(
+                headless=True, args=_LAUNCH_ARGS
+            )
 
         # Pre-create some contexts for the pool
         initial_contexts = min(3, self._max_contexts)
