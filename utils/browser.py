@@ -120,23 +120,24 @@ class OptimizedPlaywrightManager:
 
     async def get_context(self) -> BrowserContext:
         """Get a browser context from the pool or create a new one"""
-        async with self._context_lock:
-            if self._context_pool:
-                context = self._context_pool.pop()
-                self._context_in_use.append(context)
-                self._contexts_reused += 1
-                return context
+        while True:
+            async with self._context_lock:
+                if self._context_pool:
+                    context = self._context_pool.pop()
+                    self._context_in_use.append(context)
+                    self._contexts_reused += 1
+                    return context
 
-            # Create new context if pool is empty and under limit
-            if len(self._context_in_use) < self._max_contexts:
-                context = await _new_context(self._browser, get_random_ua())
-                self._context_in_use.append(context)
-                self._contexts_created += 1
-                return context
+                # Create new context if pool is empty and under limit
+                if len(self._context_in_use) < self._max_contexts:
+                    context = await _new_context(self._browser, get_random_ua())
+                    self._context_in_use.append(context)
+                    self._contexts_created += 1
+                    return context
 
-            # If we're at the limit, wait and try again
+            # At the limit: wait with the lock released, otherwise
+            # release_context can never hand a context back.
             await asyncio.sleep(0.1)
-            return await self.get_context()
 
     async def release_context(self, context: BrowserContext):
         """Return a context to the pool for reuse"""
