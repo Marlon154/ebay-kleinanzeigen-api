@@ -19,11 +19,20 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 
+# Outside any home directory, so the unprivileged user below can run it
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
 # Install Playwright headless-only Chromium + system deps (single layer, apt cache cleaned)
-RUN playwright install --with-deps chromium --only-shell \
+# libatomic1: needed by the Node.js that Playwright bundles, missing from the slim image
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+ && playwright install --with-deps chromium --only-shell \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY . .
+
+# Chromium parses untrusted pages: never run it as root
+RUN useradd --create-home --uid 1000 app
+USER app
 
 EXPOSE 8000
 
